@@ -1,90 +1,81 @@
-# Detecção de Anomalias em Transações de Cartão de Crédito
+# Detecção de Fraudes em Transações de Cartão de Crédito
 
-Projeto prático de detecção de fraude em transações reais de cartão de crédito (`284.807` transações, sendo apenas `492` fraudes — **`0,1727%`**).
+Todos os dias, milhões de compras no cartão são processadas em segundos. A grande maioria é legítima, mas uma pequena fração corresponde a tentativas de fraude — e é justamente essa agulha no palheiro que bancos e fintechs precisam encontrar em tempo real, sem bloquear a compra de quem não fez nada de errado.
 
-- **Notebook executado (com todas as saídas, tabelas e curvas salvas):** [`fraud_detection.ipynb`](./fraud_detection.ipynb)
-- **Base de dados (carregada direto via URL, não versionada no repo):** `https://storage.googleapis.com/download.tensorflow.org/data/creditcard.csv`
-
----
-
-## 1. O Problema e Por que a Acurácia Engana
-
-Com `99,8273%` de transações normais (`Class = 0`) e apenas `0,1727%` de fraudes (`Class = 1`), um modelo trivial que sempre responde "normal" atinge **99,83% de acurácia** sem detectar nenhuma fraude.
-
-Por isso, o foco sai da acurácia e vai para a classe minoritária (`Fraude = 1`):
-- **Recall:** quantas fraudes reais o modelo conseguiu capturar.
-- **Precisão:** das transações marcadas como fraude, quantas eram fraude de fato.
-- **F1-score:** equilíbrio harmônico entre Precisão e Recall.
-- **Curva Precision-Recall (PR-AUC):** mais informativa que a ROC em cenários fortemente desbalanceados.
+Este projeto percorre o caminho completo de análise e modelagem sobre um conjunto real com 284.807 transações (das quais apenas 492 são fraudes). Todo o passo a passo técnico, código e tabelas detalhadas estão salvos e executados no notebook [fraud_detection.ipynb](./fraud_detection.ipynb).
 
 ---
 
-## 2. Preparação dos Dados
+## O desafio: por que acertar 99,8% ainda é um resultado ruim?
 
-1. **Exploração (EDA):** `284.807` linhas, `31` colunas (`Time`, `V1`–`V28` PCA, `Amount`, `Class`), `0` valores nulos.
-2. **Transformação:** criação de `Amount_log = np.log1p(Amount)` (removendo o `Amount` bruto) para reduzir a assimetria dos valores.
-3. **Divisão Estratificada:** `train_test_split(..., test_size=0.2, stratify=y, random_state=42)`:
-   - Treino: `227.845` linhas (`394` fraudes — `0,1729%`)
-   - Teste: `56.962` linhas (`98` fraudes — `0,1720%`)
-4. **Padronização sem vazamento:** `StandardScaler` encadeado em `Pipeline`, ajustado apenas nos dados de treino.
+Na base analisada, 99,83% das compras são normais e apenas 0,17% são fraudes. Isso cria uma armadilha clássica: se um programa simplesmente disser que nenhuma transação é fraude, ele vai acertar quase todas as vezes — mas deixará passar 100% dos golpes.
 
----
+![Distribuição de classes em escala logarítmica](./images/distribuicao_classes.png)
 
-## 3. Comparação de Modelos (Classe de Fraude, Limiar `0.5`)
+Por isso, olhar apenas para a acurácia geral engana. Em fraude, as perguntas que realmente importam são:
 
-| Modelo | Recall | Precisão | F1-score | ROC-AUC | PR-AUC |
-|---|---:|---:|---:|---:|---:|
-| **XGBoost (`scale_pos_weight=577.3`)** | **0.8367** | 0.7387 | **0.7847** | 0.9771 | **0.8553** |
-| **Random Forest (`class_weight='balanced'`)** | 0.8265 | 0.7168 | 0.7678 | **0.9790** | 0.8236 |
-| **Logistic Regression (baseline)** | 0.6531 | **0.8312** | 0.7314 | 0.9595 | 0.7386 |
-
-### Undersampling vs. Oversampling (`SMOTE`)
-
-| Estratégia (Logistic Regression) | Amostras Treino | Recall | Precisão | F1-score | PR-AUC |
-|---|---:|---:|---:|---:|---:|
-| **LogReg + Undersampling** | `788` | **0.9184** | 0.0373 | 0.0717 | 0.6067 |
-| **LogReg + Oversampling (SMOTE)** | `454.902` | **0.9184** | 0.0581 | 0.1093 | **0.7215** |
-
-Ambas as técnicas elevaram drasticamente o **Recall** (`0.6531 → 0.9184`), porém à custa de muitos falsos positivos na regressão logística linear; o `SMOTE` preservou melhor `PR-AUC` (`0.7215` vs. `0.6067`).
+- **Quantas fraudes reais conseguimos barrar?** (Recall)
+- **Quando o sistema emite um alerta, com que frequência é fraude de verdade?** (Precisão)
+- **Qual o equilíbrio entre proteger o cliente e evitar bloqueios indevidos?** (F1-score e curva de Precisão vs. Recall)
 
 ---
 
-## 4. Limiar de Decisão e `GridSearchCV` (foco em Recall)
+## Como os dados foram preparados
 
-- **Melhores hiperparâmetros (`Random Forest` em `Pipeline`, `cv=3`, `scoring='recall'`):** `{'clf__max_depth': 8, 'clf__n_estimators': 120}` (`Recall CV = 0.8350`).
-- **Comparação de limiares no teste:**
-  - **Limiar `0.5`:** `Recall = 0.8571` | `Precisão = 0.5122` | `F1 = 0.6412`
-  - **Limiar `0.3`:** **`Recall = 0.8980`** | `Precisão = 0.2479` | `F1 = 0.3885`
+O arquivo original é carregado diretamente pela internet no próprio notebook, sem ser versionado neste repositório. Os valores das compras passaram por uma transformação em escala logarítmica para suavizar diferenças extremas entre compras muito pequenas e muito altas. As demais variáveis (V1 a V28) já vêm anonimizadas por questões de privacidade.
 
-A redução de `0.5 → 0.3` prioriza capturar quase **90% das fraudes reais** (88 de 98 no teste), aceitando um aumento de alertas falsos para revisão humana.
+Na separação entre dados de treino (80%) e dados de teste (20%), mantivemos a mesma proporção de fraudes nos dois lados para que a avaliação refletisse a realidade do dia a dia.
 
 ---
 
-## 5. Explicabilidade (SHAP)
+## Comparação entre modelos
 
-Aplicando `shap.TreeExplainer` no **XGBoost** sobre amostra estratificada (todas as 98 fraudes do teste + 500 transações normais), as principais variáveis que impulsionaram a detecção de fraude (por `|SHAP|` médio) foram:
+Testamos três abordagens diferentes — da mais simples até modelos mais sofisticados com peso maior para a classe de fraude:
 
-1. **`V14`** (`2.3407`)
-2. **`V4`** (`1.5249`)
-3. **`V12`** (`0.7487`)
-4. **`V10`** (`0.7262`)
-5. **`V11`** (`0.3728`)
+| Modelo | Fraudes encontradas (Recall) | Acerto dos alertas (Precisão) | Equilíbrio (F1) | PR-AUC |
+|---|---:|---:|---:|---:|
+| **XGBoost** | 83,7% | 73,9% | 78,5% | 0,855 |
+| **Random Forest** | 82,7% | 71,7% | 76,8% | 0,824 |
+| **Regressão Logística (baseline)** | 65,3% | 83,1% | 73,1% | 0,739 |
 
----
+O XGBoost entregou o melhor equilíbrio geral, combinando alta capacidade de capturar fraudes com uma boa confiabilidade nos alertas gerados.
 
-## 6. O que foi evoluído além da base da aula
+![Curvas ROC e Precision-Recall comparando os modelos](./images/curvas_roc_pr.png)
 
-- Comparação explícita entre **Undersampling** (`RandomUnderSampler`) e **Oversampling** (`SMOTE`) no conjunto de treino.
-- **`Random Forest` em `Pipeline` com `GridSearchCV` (`scoring='recall'`)** e comparação direta de limiares (`0.5` vs `0.3`).
-- Uso de **`scale_pos_weight` calculado dinamicamente** no XGBoost e análise **SHAP** estratificada.
-- Padronização encapsulada em `Pipeline` para eliminar *data leakage*.
+Também comparamos duas técnicas clássicas de reequilíbrio dos dados na regressão logística — reduzir exemplos normais (undersampling) e gerar exemplos sintéticos de fraude (SMOTE). Ambas fizeram a detecção subir para 91,8% das fraudes, mas com um aumento forte de falsos alarmes; o SMOTE se mostrou mais estável na curva de Precisão vs. Recall (0,722 contra 0,607).
 
 ---
 
-## Como Executar
+## Ajustando a sensibilidade do alerta
 
-```bash
-python3 -m venv .venv
-.venv/bin/pip install nbformat jupyter nbclient nbconvert pandas numpy matplotlib seaborn scikit-learn xgboost shap imbalanced-learn
-.venv/bin/jupyter nbconvert --to notebook --execute --inplace fraud_detection.ipynb
-```
+Em problemas de fraude, nem sempre o ponto de corte padrão (50%) é o mais interessante para o negócio. Ao ajustar o Random Forest em busca do maior poder de detecção e reduzir o limiar de alerta de 0,5 para 0,3, o modelo passou a capturar quase **90% das fraudes do conjunto de teste** (88 de 98).
+
+![Matriz de confusão do Random Forest ajustado no limiar 0,3](./images/matriz_confusao.png)
+
+O preço desse ganho é natural: mais compras legítimas acabam indo para uma segunda checagem. Na prática, esse ajuste depende do apetite de risco da operação — bloquear menos golpes ou incomodar menos clientes.
+
+---
+
+## O que pesou nas decisões do modelo?
+
+Para abrir a "caixa-preta", usamos a técnica SHAP sobre o XGBoost. Mesmo sem conhecer o nome original das variáveis (anonimizadas por PCA), o gráfico mostra com clareza quais componentes mais empurraram uma transação na direção de fraude ou de normalidade — com destaque para V14, V4, V12, V10 e V11.
+
+![Gráfico SHAP mostrando o impacto das principais variáveis](./images/shap_summary.png)
+
+---
+
+## O que foi além da aula base
+
+Além do fluxo principal, o projeto incluiu a comparação prática entre undersampling e SMOTE, o ajuste de hiperparâmetros com foco em recall dentro de um pipeline único (evitando vazamento de informação entre treino e teste), o uso de peso automático no XGBoost e a análise de explicabilidade com SHAP sobre todas as fraudes do teste.
+
+---
+
+## Conclusão
+
+Detectar fraude não é uma disputa por quem atinge o maior número na acurácia, mas sim um exercício de trade-off bem justificado. Escolher as métricas certas (Recall, Precisão, F1 e PR-AUC), calibrar o limiar de alerta de acordo com o custo do erro e explicar as decisões do modelo tornam a solução muito mais útil para um cenário real de negócio.
+
+---
+
+## Como reproduzir
+
+Abra o arquivo [fraud_detection.ipynb](./fraud_detection.ipynb) no Google Colab ou em um ambiente Jupyter local. Todos os gráficos e tabelas já estão salvos no notebook para consulta imediata, sem necessidade de baixar a base manualmente.
